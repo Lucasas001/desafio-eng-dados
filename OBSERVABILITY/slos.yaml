@@ -1,0 +1,32 @@
+# SLOs de dados — Operação Maracanã
+
+# Limiares usados por `make checks` (maracana.observability.batch).
+# Ajuste por ambiente: dev (replay) vs prod (live).
+
+freshness:
+  # P95 do lag ingest_ts − event_ts na Bronze. Alto no replay local é OK.
+  bronze_ingest_lag_p95_seconds: 3600
+
+volume:
+  bronze_events_min: 50000
+  bronze_events_max: 600000
+  gold_min_sessions: 100
+  silver_gold_session_max_diff: 0
+  duplicate_rate_min: 0.003   # ~0.3% — tolera variação do gerador
+  duplicate_rate_max: 0.020   # ~2%
+
+schema:
+  max_null_required_fields: 0
+  v2_rate_min: 0.002          # ~0.2%
+  v2_rate_max: 0.015          # ~1.5%
+
+distribution:
+  max_cdn_share: 0.60         # gerador pode skewar ~55% p/ cdn-a; alerta se > 60%
+  min_cdn_share: 0.15         # cada CDN deve ter ≥ 15% (presença balanceada)
+  cdn_b_rebuffer_ratio_vs_a: 3.0   # cdn-b ≥ 3× rebuffer médio da cdn-a
+
+# SLOs operacionais (documentação — não checados automaticamente neste slice)
+operational:
+  silver_latency_p95_seconds: 30
+  gold_freshness_after_end_minutes: 60
+  dashboard_availability_pct: 99.0

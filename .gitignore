@@ -1,0 +1,13 @@
+# Ambiente
+.env
+.venv/
+__pycache__/
+*.pyc
+
+# Data lake local (gerado; não versionar)
+data/
+
+# Artefatos
+.pytest_cache/
+*.duckdb
+.DS_Store

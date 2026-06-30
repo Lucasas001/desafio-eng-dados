@@ -1,0 +1,104 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "maracana:player_event:v1",
+  "title": "PlayerEvent",
+  "description": "Stream A — telemetria de player (CMCD-like). Baseline v1.",
+  "type": "object",
+  "$comment": "additionalProperties=true (modelo aberto): torna a evolucao BACKWARD trivial e permite que um evento v2 (com network_type) ainda valide contra v1.",
+  "additionalProperties": true,
+  "required": [
+    "event_id",
+    "session_id",
+    "user_id",
+    "timestamp",
+    "event_type",
+    "content_id",
+    "cdn"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "description": "Identificador unico do evento. Usado para dedupe idempotente (anomalia: ~1% duplicatas)."
+    },
+    "session_id": {
+      "type": "string",
+      "description": "Identificador da sessao de visualizacao. Chave de sessionizacao/particionamento."
+    },
+    "user_id": {
+      "type": "string",
+      "description": "Identificador de usuario JA anonimizado na origem (hash). Ponto de pseudonimizacao discutido no DESIGN.md (LGPD)."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Event-time reportado pelo cliente (ISO-8601 ms, UTC). Sujeito a clock skew +/-5s por device."
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "video_start",
+        "video_end",
+        "heartbeat",
+        "buffer_start",
+        "buffer_end",
+        "bitrate_switch",
+        "ad_start",
+        "ad_end",
+        "error",
+        "seek"
+      ],
+      "description": "Tipo do evento. 'seek' esta reservado no contrato mas nao e emitido nesta versao do gerador."
+    },
+    "content_id": {
+      "type": "string"
+    },
+    "is_live": {
+      "type": "boolean"
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Categoria do device (ex: smart_tv, mobile, web, ctv)."
+        },
+        "model": { "type": "string" },
+        "os": { "type": "string" },
+        "app_version": { "type": "string" }
+      }
+    },
+    "geo": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["region"],
+      "properties": {
+        "region": { "type": "string" },
+        "state": { "type": "string" },
+        "city": { "type": "string" },
+        "isp": { "type": "string" }
+      }
+    },
+    "cdn": {
+      "type": "string",
+      "description": "CDN servindo a sessao (cdn-a, cdn-b, ...). cdn-b sofre burst de degradacao min 60-75."
+    },
+    "bitrate_kbps": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "buffer_length_ms": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "playhead_position_s": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "error_code": {
+      "type": ["string", "null"],
+      "description": "Codigo de erro do player. null exceto em event_type=error."
+    }
+  }
+}

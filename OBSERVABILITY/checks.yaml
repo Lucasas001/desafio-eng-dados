@@ -1,0 +1,103 @@
+# Definições dos data quality checks
+
+# Implementação: `src/maracana/observability/`
+# Execução: `make checks` (batch) + runtime automático em `make silver`
+
+checks:
+
+  # --- Freshness (2 batch) ---------------------------------------------------
+  - id: batch_bronze_ingest_lag_p95
+    dimension: freshness
+    layer: batch
+    source: bronze.player_events
+    description: P95 do lag entre ingest_ts e event_ts na Bronze.
+    slo_ref: freshness.bronze_ingest_lag_p95_seconds
+
+  - id: batch_gold_session_coverage
+    dimension: freshness
+    layer: batch
+    source: gold.qoe_sessions
+    description: Gold contém sessões fechadas suficientes pós-transmissão.
+    slo_ref: volume.gold_min_sessions
+
+  # --- Volume (3 batch) ------------------------------------------------------
+  - id: batch_bronze_event_count
+    dimension: volume
+    layer: batch
+    source: bronze.player_events
+    description: Contagem total de eventos dentro da faixa esperada.
+    slo_ref: volume.bronze_events_min / bronze_events_max
+
+  - id: batch_bronze_duplicate_rate
+    dimension: volume
+    layer: batch
+    source: bronze.player_events
+    description: Taxa de duplicatas ~1% (anomalia intencional, não zerar).
+    slo_ref: volume.duplicate_rate_min / duplicate_rate_max
+
+  - id: batch_silver_gold_session_parity
+    dimension: volume
+    layer: batch
+    source: silver.qoe_sessions + gold.qoe_sessions
+    description: Reconciliação de contagem de sessões Silver ↔ Gold.
+    slo_ref: volume.silver_gold_session_max_diff
+
+  # --- Schema (2 batch + 2 runtime) ------------------------------------------
+  - id: batch_schema_required_fields
+    dimension: schema
+    layer: batch
+    source: bronze.player_events
+    description: event_id, session_id, event_type, timestamp presentes.
+    slo_ref: schema.max_null_required_fields
+
+  - id: batch_schema_v2_network_type
+    dimension: schema
+    layer: batch
+    source: bronze.player_events
+    description: Taxa v2 ~0.5% e todos v2 com network_type.
+    slo_ref: schema.v2_rate_min / v2_rate_max
+
+  - id: runtime_v2_missing_network_type
+    dimension: schema
+    layer: runtime
+    source: silver dataflow (Bytewax)
+    description: Evento v2 sem network_type → violação imediata (log + métrica).
+    slo_ref: threshold=0
+
+  - id: runtime_unknown_event_type
+    dimension: schema
+    layer: runtime
+    source: silver dataflow (Bytewax)
+    description: event_type fora do vocabulário conhecido.
+    slo_ref: threshold=0
+
+  # --- Distribution (2 batch + 1 runtime) ------------------------------------
+  - id: batch_distribution_cdn_balance
+    dimension: distribution
+    layer: batch
+    source: bronze.player_events
+    description: Nenhuma CDN concentra > 40% dos eventos.
+    slo_ref: distribution.max_cdn_share
+
+  - id: batch_distribution_cdn_b_degradation
+    dimension: distribution
+    layer: batch
+    source: gold.qoe_sessions
+    description: Anomalia cdn-b detectável (rebuffer ≥ 3× cdn-a).
+    slo_ref: distribution.cdn_b_rebuffer_ratio_vs_a
+
+  - id: runtime_unknown_cdn
+    dimension: distribution
+    layer: runtime
+    source: silver dataflow (Bytewax)
+    description: CDN fora de cdn-a/b/c.
+    slo_ref: threshold=0
+
+  - id: runtime_future_event_ts
+    dimension: freshness
+    layer: runtime
+    source: silver dataflow (Bytewax)
+    description: Evento com timestamp > 10 min no futuro (clock skew extremo).
+    slo_ref: threshold=0
+
+# Cobertura: 4 dimensões × batch + 4 checks runtime (≥ 1 exigido pelo desafio)

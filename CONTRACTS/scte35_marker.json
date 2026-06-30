@@ -1,0 +1,56 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "maracana:scte35_marker:v1",
+  "title": "Scte35Marker",
+  "description": "Stream B — cue tones SCTE-35 (quebras comerciais, program boundaries, blackouts).",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "marker_id",
+    "channel",
+    "splice_command",
+    "event_id_scte",
+    "wallclock",
+    "break_type"
+  ],
+  "properties": {
+    "marker_id": {
+      "type": "string",
+      "description": "Identificador unico do marcador. Chave de join com player_events na junção temporal."
+    },
+    "channel": {
+      "type": "string",
+      "description": "Canal/conteudo (casa com content_id de player_events)."
+    },
+    "splice_command": {
+      "type": "string",
+      "enum": ["splice_insert", "time_signal"]
+    },
+    "event_id_scte": {
+      "type": "integer",
+      "description": "Contador monotonico do evento SCTE-35 por canal."
+    },
+    "out_of_network": {
+      "type": "boolean",
+      "description": "True em commercial/blackout (saimos do programa); False em program_boundary."
+    },
+    "pts_time": {
+      "type": "integer",
+      "description": "Presentation Time Stamp em ticks de 90kHz (clock MPEG-TS)."
+    },
+    "wallclock": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Momento do disparo (ISO-8601 ms, UTC). Usado na junção temporal com as sessoes."
+    },
+    "duration_s": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "description": "Duracao do break em segundos. 0 para program_boundary."
+    },
+    "break_type": {
+      "type": "string",
+      "enum": ["commercial", "program_boundary", "blackout"]
+    }
+  }
+}
