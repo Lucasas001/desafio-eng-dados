@@ -1,7 +1,11 @@
 # Operação Maracanã — Telemetria de Audiência em Tempo Real
 
+**Lucas Araujo** · [LinkedIn](https://www.linkedin.com/in/lucas-engenharia/)
+
 Slice vertical de uma plataforma híbrida (batch + streaming) para telemetria de
-audiência de uma transmissão ao vivo (final do Brasileirão 2026).
+audiência de uma transmissão ao vivo (final do Brasileirão 2026). Atende três
+necessidades sobre o mesmo dado: **comercial** (CCV near-RT), **produto** (QoE/CDN
+em tempo quase real) e **financeiro** (Gold batch auditável e idempotente).
 
 Decisões de arquitetura (ADRs) e trade-offs: [`DESIGN.md`](DESIGN.md) ·
 Mapa das fases: [`FASES.md`](FASES.md) · Runbooks: [`RUNBOOK.md`](RUNBOOK.md)
@@ -89,15 +93,19 @@ make test                  # testes unitários + smoke
 
 ## Fases implementadas
 
-Cada fase abaixo descreve **o que foi construído** e, em seguida, **evidências**
-de uma execução local com `make demo` (500 sessões). Gráficos gerados via
-`scripts/generate_readme_evidence.py`.
+Cada fase responde a um requisito do desafio. Para cada uma: **o que é** (problema),
+**o que desenvolvi** (solução) e **evidência** de execução local (`make demo`, 500 sessões).
+Gráficos gerados via `scripts/generate_readme_evidence.py`.
 
 ### Geração de dados (`make data`)
 
-Gerador sintético autocontido (`generators/` + `generate_all.py`): produz
-`player_events`, `scte35_markers`, `content_metadata` e `ad_decisions` com
-anomalias controladas (~1% duplicatas, degradação cdn-b, ~0,5% eventos v2).
+**O que é:** base sintética do desafio — quatro datasets JSONL com anomalias
+propositais (OOO, duplicatas ~1%, schema v2 ~0,5%, burst cdn-b min 60–75, clock skew).
+
+**O que desenvolvi:** gerador autocontido em `generators/` + `generate_all.py`
+(no repositório, sem depender de pasta externa). Produz `player_events`,
+`scte35_markers`, `content_metadata` e `ad_decisions`. As anomalias **não são
+removidas** — a pipeline convive com elas (ver `DESIGN.md`).
 
 **Evidência:**
 
@@ -110,8 +118,19 @@ Concluído. Artefatos: player_events · scte35_markers · content_metadata · ad
 
 ### F1 — Ingestão e Contratos ✅
 
-Contratos em `CONTRACTS/` (JSON Schema, compat BACKWARD). Producer valida na borda;
-inválidos → dead-letter. Bronze imutável com payload cru + metadados de ingestão.
+**O que é:** porta de entrada da plataforma — publicar os streams num broker com
+contrato versionado e persistir uma **Bronze** imutável (cópia fiel do que chegou,
+sem transformação de negócio).
+
+**O que desenvolvi:**
+
+- Contratos **JSON Schema (draft-07)** em `CONTRACTS/`, compat **BACKWARD** no
+  Schema Registry (Redpanda embutido).
+- **Producer** (`maracana.producer`) que valida cada evento na borda; inválidos vão
+  para dead-letter (DLQ), nunca entram no lake.
+- **Bronze sink** (`maracana.bronze`) consome os tópicos e grava Parquet append-only
+  com payload cru + metadados de ingestão (`ingest_ts`, offset Kafka).
+- Orquestração: `make schemas` → `make produce` → `make bronze`.
 
 **Evidência** (`make produce` → `make bronze`):
 
@@ -126,8 +145,19 @@ inválidos → dead-letter. Bronze imutável com payload cru + metadados de inge
 
 ### F2 — Streaming / Silver ✅
 
-Bytewax: event-time, watermark, dedup por `event_id`, CCV/min, QoE/CDN/min,
-sessionização, join SCTE-35, side output `late_events`, runtime QC (F5).
+**O que é:** camada **near real-time** para comercial e produto — sessionizar
+eventos, calcular QoE e CCV em janelas de 1 min, enriquecer com ad breaks SCTE-35,
+com dedupe e tratamento de eventos atrasados/fora de ordem.
+
+**O que desenvolvi:**
+
+- Pipeline **Bytewax** com **event-time**, watermark e dedup por `event_id`.
+- Agregações: **CCV/min** (região), **QoE/CDN/min** (rebuffer, errors, bitrate),
+  **sessões** (gap de inatividade 300s — cobre o buraco de heartbeats no mid-roll).
+- **Join temporal** com `scte35_markers`; side output `late_events` para OOO/skew.
+- **Runtime QC** (4 checks) gravado ao final do job — base do F5.
+- Modo **replay bounded**: `watermark_wait_seconds` alto para fechar janelas no EOF
+  (em live usaria `allowed_lateness` ~20s — documentado no `DESIGN.md`).
 
 **Evidência** (`make silver`):
 
@@ -141,8 +171,20 @@ sessionização, join SCTE-35, side output `late_events`, runtime QC (F5).
 
 ### F3 — Batch / Gold ✅
 
-DuckDB sobre Bronze: dedup global, sessões fechadas, joins `content_metadata` +
-`ad_decisions`, idempotência bit-a-bit verificada.
+**O que é:** **fonte da verdade** para o financeiro — recomputar métricas a partir
+da Bronze com regras mais rígidas (dedupe global, sessões fechadas, joins de
+referência), idempotente e auditável.
+
+**O que desenvolvi:**
+
+- Job **DuckDB** (`maracana.gold`) que lê **somente a Bronze** (não a Silver).
+- **Dedup global** por `event_id`; sessões fechadas; métricas QoE/CCV equivalentes
+  às da Silver, porém com cobertura completa do replay.
+- Joins com `content_metadata` e `ad_decisions` (referência local, fora do broker).
+- Tabelas Gold particionadas: `ccv_minute`, `qoe_cdn_minute`, `qoe_sessions`,
+  `ad_impact`. Idempotência verificada por hash entre reprocessamentos.
+- Silver e Gold **reconciliam 100%** neste replay bounded; em live divergiriam
+  enquanto sessões ainda estão abertas (ver `DESIGN.md` §4).
 
 **Evidência** (`make gold`):
 
@@ -158,8 +200,17 @@ DuckDB sobre Bronze: dedup global, sessões fechadas, joins `content_metadata` +
 
 ### F4 — Serving / Dashboard ✅
 
-Streamlit: CCV/região, rebuffer rolling/CDN, alerta cdn-b, impacto comercial SCTE-35,
-painel schema v2 / `network_type`. Painel em http://localhost:8501 (`make dashboard`).
+**O que é:** expor os números para decisão humana durante o evento — CCV, saúde de
+CDN, alerta de degradação e impacto comercial por quebra SCTE-35.
+
+**O que desenvolvi:**
+
+- Dashboard **Streamlit + Altair** (`maracana.dashboard`) lendo a **Gold** via DuckDB.
+- Painéis exigidos pelo desafio: CCV por região, rebuffer rolling 5 min/CDN,
+  alerta visual **cdn-b** (burst min 60–75), tabela de impacto comercial por marker.
+- Painel extra: distribuição de **`network_type`** (F6).
+- Tema escuro, queries separadas em `queries.py` (testáveis sem subir o Streamlit).
+- `make dashboard` → http://localhost:8501
 
 **Evidência** (métricas servidas pela Gold — mesmo dataset do dashboard):
 
@@ -169,7 +220,16 @@ painel schema v2 / `network_type`. Painel em http://localhost:8501 (`make dashbo
 
 ### F5 — Observabilidade ✅
 
-13 checks batch (4 dimensões), 4 runtime na Silver, SLOs YAML, runbooks.
+**O que é:** confiar nos dados — checks automáticos de qualidade, SLOs e runbooks
+para incidentes (freshness, volume, schema, distribution).
+
+**O que desenvolvi:**
+
+- **13 checks** (`maracana.observability`): 9 batch sobre Bronze/Silver/Gold +
+  4 runtime na Silver (inclui validação de `network_type` v2).
+- Catálogo em `OBSERVABILITY/checks.yaml`, SLOs em `OBSERVABILITY/slos.yaml`.
+- **`RUNBOOK.md`**: broker down 30 min, schema drift, lag Silver, degradação CDN.
+- `make checks` falha com exit code ≠ 0 se algum check quebrar (utilizável em CI).
 
 **Evidência** (`make checks`):
 
@@ -184,7 +244,17 @@ painel schema v2 / `network_type`. Painel em http://localhost:8501 (`make dashbo
 
 ### F6 — Schema evolution ✅
 
-`network_type` v1→v2 end-to-end. Ver `CONTRACTS/SCHEMA_EVOLUTION.md` e `make evolution`.
+**O que é:** provar que a plataforma evolui — campo novo **`network_type`** (schema v2,
+~0,5% dos eventos) flui contrato → streaming → Gold → dashboard **sem quebrar**
+consumidores v1.
+
+**O que desenvolvi:**
+
+- Contrato v2 em `CONTRACTS/player_event.v2.json`, registrado com compat **BACKWARD**.
+- Silver/Gold aplicam default `schema_version=v1` e `COALESCE(network_type, 'unknown')`.
+- Consumidor v1 ignora o campo extra; métricas legadas intactas.
+- Demo CLI `make evolution` + documentação em `CONTRACTS/SCHEMA_EVOLUTION.md`
+  (estratégia de rollout em 4 passos).
 
 **Evidência** (`make evolution`):
 
@@ -201,7 +271,10 @@ painel schema v2 / `network_type`. Painel em http://localhost:8501 (`make dashbo
 
 ### Testes (`make test`)
 
-Suíte pytest: contratos JSON Schema, transforms Silver, smoke e2e e propagação v2.
+**O que é:** garantir que contratos, transforms e o fluxo end-to-end não regredem.
+
+**O que desenvolvi:** suíte **pytest** (15 testes) — validação JSON Schema,
+transforms Silver (dedup, janelas, sessões), smoke e2e e propagação v2/`network_type`.
 
 **Evidência:**
 
