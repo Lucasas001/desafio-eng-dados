@@ -61,6 +61,96 @@ make evolution             # prova schema v2 end-to-end (F6)
 make test                  # testes unitários + smoke
 ```
 
+## Evidências do pipeline
+
+Capturas de uma execução local com `make demo` (**500 sessões**). Os gráficos abaixo
+foram gerados a partir dos Parquet da Gold/Silver (`scripts/generate_readme_evidence.py`).
+
+### Geração de dados (`make data`)
+
+```text
+[player_events] escrevendo 12,383 linhas em data/raw/player_events.jsonl   # N_SESSIONS=50 (rápido)
+[player_events] escrevendo ~135k linhas                                    # N_SESSIONS=500 (demo)
+[ad_decisions] gerados 294 decisões …
+Concluído. Artefatos: player_events · scte35_markers · content_metadata · ad_decisions
+```
+
+### F1 — Ingestão e Bronze (`make produce` → `make bronze`)
+
+```text
+[produce] player_events: 135,213 publicados
+[produce] scte35_markers: 10 publicados
+[produce] inválidos (DLQ): 0  ·  throughput: ~20k msg/s
+
+[bronze] player_events: 135,213 linhas -> data/bronze/player_events
+[bronze] OK — 135,223 linhas persistidas.
+```
+
+### F2 — Silver (`make silver`)
+
+Runtime QC gravado em `data/silver/_observability/` — 4 checks, 0 falhas:
+
+```text
+[silver] runtime QC → …/runtime_metrics.json (4 checks, 0 fail)
+  [PASS] runtime_v2_missing_network_type
+  [PASS] runtime_unknown_event_type
+  [PASS] runtime_unknown_cdn
+  [PASS] runtime_future_event_ts
+```
+
+### F3 — Gold (`make gold`)
+
+```text
+[gold] tabelas escritas em data/gold
+  - gold_ccv_minute: 6402 linhas
+  - gold_qoe_cdn_minute: 551 linhas
+  - gold_qoe_sessions: 500 linhas
+  - gold_ad_impact: 6 linhas
+```
+
+![Volumes Bronze → Silver → Gold](docs/evidence/f1-f3-volumes.png)
+
+### F4 — Dashboard (`make dashboard`)
+
+Painel Streamlit em http://localhost:8501 — mesmas métricas servidas pela Gold:
+
+![CCV por região](docs/evidence/f4-ccv-por-regiao.png)
+
+![Rebuffer por CDN (anomalia cdn-b)](docs/evidence/f4-rebuffer-por-cdn.png)
+
+### F5 — Observabilidade (`make checks`)
+
+```text
+[PASS] batch_bronze_event_count          — 135,213 eventos
+[PASS] batch_bronze_duplicate_rate       — 0.96% (anomalia sintética ~1%)
+[PASS] batch_distribution_cdn_b_degradation — rebuffer cdn-b ≥ 3× cdn-a
+[PASS] batch_silver_gold_session_parity  — |Silver − Gold| = 0
+…
+--- resumo: 13 pass, 0 fail (total 13) ---
+```
+
+### F6 — Schema evolution (`make evolution`)
+
+```text
+=== F6 · Evolução de schema: network_type (v1 → v2) ===
+  [✓] eventos v2 na Bronze — 712/135213 (0.53%)
+  [✓] sessões v2 na Silver — 315/500
+  [✓] network_type propagado — 295 sessões
+  [✓] consumidor v1 intacto — rebuffer médio 0.009
+=== Resultado: PASS ===
+```
+
+![network_type nas sessões Gold](docs/evidence/f6-network-type.png)
+
+### Testes (`make test`)
+
+```text
+15 passed in 0.62s
+```
+
+> **Regenerar os gráficos** após rodar o pipeline:  
+> `uv run --with matplotlib python scripts/generate_readme_evidence.py`
+
 ## Estrutura do repositório
 
 ```
@@ -80,6 +170,8 @@ make test                  # testes unitários + smoke
 │   ├── observability/  # F5 — checks batch + runtime
 │   └── evolution/      # F6 — demo de schema evolution
 ├── tests/              # contrato, Silver, smoke e2e
+├── docs/evidence/      # gráficos do README (gerados localmente)
+├── scripts/            # utilitários (ex.: generate_readme_evidence.py)
 ├── data/               # raw / bronze / silver / gold (gitignored)
 ├── docker-compose.yml
 └── Makefile
